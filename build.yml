@@ -1,0 +1,64 @@
+name: Bangun Derma Online
+
+on:
+  workflow_dispatch:
+    inputs:
+      sitig_scheme:
+        description: "Skema halaman absen SIT-IG (pakai https hanya bila server sudah mendukung)"
+        default: "http"
+        type: choice
+        options: [http, https]
+  push:
+    branches: [main]
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.9"
+
+      - name: Tentukan folder proyek
+        run: |
+          # Jalur 1: berkas proyek langsung di repo. Jalur 2: repo hanya berisi derma-online-src.zip.
+          if [ -f derma-online-src.zip ]; then
+            rm -rf work && mkdir work && unzip -q derma-online-src.zip -d work
+            echo "DIR=work" >> "$GITHUB_ENV"
+          else
+            echo "DIR=." >> "$GITHUB_ENV"
+          fi
+
+      - name: Terima lisensi Android SDK
+        run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
+
+      - name: Bangun APK rilis
+        working-directory: ${{ env.DIR }}
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+          SCHEME: ${{ inputs.sitig_scheme || 'http' }}
+        run: |
+          if [ -n "$KEYSTORE_BASE64" ]; then
+            echo "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/derma.jks"
+            export KEYSTORE_FILE="$RUNNER_TEMP/derma.jks"
+            echo "Menandatangani dengan keystore Anda."
+          else
+            echo "::warning::Keystore belum diatur. APK ditandatangani kunci debug; jalankan 'Buat keystore' lebih dulu agar update berikutnya bisa menimpa aplikasi yang terpasang."
+          fi
+          gradle --no-daemon assembleRelease -PsitigScheme="$SCHEME"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Derma-Online-apk
+          path: ${{ env.DIR }}/app/build/outputs/apk/release/*.apk
+          if-no-files-found: error
